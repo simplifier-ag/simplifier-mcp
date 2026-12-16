@@ -56,7 +56,15 @@ in the form of
 { "user":  "fritz", "pass":  "*****" }
 ```
 
-**Note**: Either *SIMPLIFIER_TOKEN* or *SIMPLIFIER_CREDENTIALS_FILE* must be set. But not both at once.
+**SIMPLIFIER_APITOKEN** - Personal access token, sent as `ApiToken` header.
+
+**SIMPLIFIER_USERNAME** / **SIMPLIFIER_PASSWORD** - Sent directly as HTTP Basic Auth (local accounts only).
+
+**Note**: Exactly one of *SIMPLIFIER_TOKEN*, *SIMPLIFIER_APITOKEN*, *SIMPLIFIER_CREDENTIALS_FILE* or
+*SIMPLIFIER_USERNAME*/*SIMPLIFIER_PASSWORD* must be set.
+
+**SIMPLIFIER_UTCP_*** / **MCP_TRANSPORT** / **MCP_HTTP_*** / **MCP_AUTH** / **MCP_PUBLIC_URL** / **MCP_OAUTH_*** -
+UTCP layer, HTTP transport and OAuth, see README.md. With `MCP_AUTH=oauth` no server-wide Simplifier credentials are required.
 
 **HTTP_REQUEST_LOG_FILE** -
 
@@ -95,6 +103,22 @@ simplifier-mcp/
 ### `/src/client`
 - **`simplifier-client.ts`**: REST API client for communicating with Simplifier platform
 - **`types.ts`**: TypeScript type definitions for Simplifier entities (Connectors, BusinessObjects)
+
+### `/src/auth`
+OAuth 2.1 authorization server for the HTTP transport (`MCP_AUTH=oauth`): in-memory provider used by the SDK's
+`mcpAuthRouter`/`requireBearerAuth` (`oauth-provider.ts`), the sign-in page (`login-page.ts`) and the validation of
+Simplifier credentials (`simplifier-login.ts`). Each grant holds the user's Simplifier credential; `http-transport.ts`
+creates a `SimplifierClient` with it for every request.
+
+### `/src/utcp`
+Generic access to all endpoints of the instance's UTCP manifest (`manifest/utcp.json`, refreshed with
+`pnpm run utcp:refresh`): manifest loading/filtering (`manifest.ts`), request building and execution through
+`SimplifierClient.rawRequest()` (`executor.ts`), write guard (`guard.ts`), JSON Schema to zod (`schema.ts`),
+tool registration per mode (`tools.ts`), the curated categories (`categories.ts`) and the list of manifest
+tools covered by native tools (`duplicates.ts`).
+When adding a native tool for an endpoint that is in the manifest, add it to `duplicates.ts`. When the
+manifest gains tools, check their category (`__tests__/utcp/tools.test.ts` fails if a category becomes empty;
+unknown tools fall back to `platform`).
 
 ### `/src/tools`, `/src/resources`, `/src/prompts`
 The actual implementation of MCP capabilities

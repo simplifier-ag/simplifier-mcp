@@ -39,7 +39,19 @@ import {
   UpdateLoginMethodRequest,
 } from './types.js';
 
-const REDACTED_HEADERS = new Set(['simplifiertoken', 'apitoken']);
+const REDACTED_HEADERS = new Set(['simplifiertoken', 'apitoken', 'authorization', 'simplifierapikey']);
+
+/** Which authentication scheme the client sends. */
+export type AuthMode = 'apiToken' | 'basic' | 'simplifierToken' | 'credentialsFile';
+
+/**
+ * Per-user credentials (e.g. from an OAuth login). When given to the constructor they replace the
+ * server-wide credentials from the configuration.
+ */
+export type SimplifierCredentials =
+  | { kind: 'apiToken'; apiToken: string }
+  | { kind: 'simplifierToken'; simplifierToken: string }
+  | { kind: 'basic'; username: string; password: string };
 
 /**
  * Client for interacting with Simplifier Low Code Platform REST API
@@ -52,12 +64,63 @@ const REDACTED_HEADERS = new Set(['simplifiertoken', 'apitoken']);
 export class SimplifierClient {
   private baseUrl: string;
   private simplifierToken?: string | undefined;
+  private readonly credentials?: SimplifierCredentials | undefined;
 
-  constructor() {
-    this.baseUrl = config.simplifierBaseUrl;
+  /**
+   * @param credentials per-user credentials (default: server-wide credentials from the configuration)
+   * @param baseUrl instance origin (default: SIMPLIFIER_BASE_URL); used for OAuth logins to other instances
+   */
+  constructor(credentials?: SimplifierCredentials, baseUrl?: string) {
+    this.baseUrl = (baseUrl ?? config.simplifierBaseUrl).replace(/\/+$/, '');
+    this.credentials = credentials;
   }
 
   getBaseUrl(): string { return this.baseUrl; }
+
+  /** Secret values used by this client (for redaction in tool output). */
+  getSecrets(): string[] {
+    const c = this.credentials;
+    if (!c) return [];
+    if (c.kind === 'apiToken') return [c.apiToken];
+    if (c.kind === 'simplifierToken') return [c.simplifierToken];
+    return [c.password];
+  }
+
+  getAuthMode(): AuthMode {
+    if (this.credentials) return this.credentials.kind;
+    if (config.apiToken) return 'apiToken';
+    if (config.username && config.password) return 'basic';
+    if (config.simplifierToken) return 'simplifierToken';
+    return 'credentialsFile';
+  }
+
+  /**
+   * Low-level request for generic callers (e.g. the UTCP layer).
+   *
+   * Adds the configured authentication, logs the request (with secrets redacted) and returns the raw
+   * Response WITHOUT throwing on non-2xx status codes. Unlike the other request methods it does not
+   * force a JSON Content-Type, so multipart bodies work. `urlOrPath` may be absolute (must point to the
+   * configured base URL) or a path relative to it. Redirects are not followed, so credentials are never
+   * forwarded to another host.
+   */
+  async rawRequest(urlOrPath: string, options: RequestInit = {}, trackingKey?: string): Promise<Response> {
+    const url = /^https?:\/\//i.test(urlOrPath) ? urlOrPath : `${this.baseUrl}${urlOrPath}`;
+    if (new URL(url).origin !== new URL(this.baseUrl).origin) {
+      throw new Error(`Refusing to send credentials to ${new URL(url).origin}; only ${new URL(this.baseUrl).origin} is allowed`);
+    }
+    const authHeaders = await this.getAuthHeaders();
+    const data: RequestInit = {
+      redirect: 'manual',
+      ...options,
+      headers: {
+        ...trackingHeader(trackingKey),
+        ...authHeaders,
+        ...(options.headers as Record<string, string> | undefined),
+      },
+    };
+    await this.logRequest(url, data);
+    return fetch(url, data);
+  }
 
   /**
    * Log HTTP request details to file if HTTP_REQUEST_LOG_FILE is configured
@@ -109,8 +172,21 @@ export class SimplifierClient {
   }
 
   private async getAuthHeaders(): Promise<Record<string, string>> {
+    const c = this.credentials;
+    if (c) {
+      if (c.kind === 'apiToken') return { 'ApiToken': c.apiToken };
+      if (c.kind === 'simplifierToken') return { 'SimplifierToken': c.simplifierToken };
+      return { 'Authorization': `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}` };
+    }
+    if (!config.hasServerCredentials && config.hasServerCredentials !== undefined) {
+      throw new Error('No Simplifier credentials available for this request');
+    }
     if (config.apiToken) {
       return { 'ApiToken': config.apiToken };
+    }
+    if (config.username && config.password) {
+      const encoded = Buffer.from(`${config.username}:${config.password}`).toString('base64');
+      return { 'Authorization': `Basic ${encoded}` };
     }
     if (!this.simplifierToken) {
       if (config.simplifierToken) {

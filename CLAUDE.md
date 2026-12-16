@@ -16,6 +16,7 @@ Exactly one of the following environment variables must be set:
 - `SIMPLIFIER_TOKEN`: **SimplifierToken** with session-like behavior, needs daily refresh (depending on token settings of Simplifier); sent as `SimplifierToken` header
 - `SIMPLIFIER_CREDENTIALS_FILE`: JSON file with user/pass, used to obtain a SimplifierToken via `genToken`; sent as `SimplifierToken` header
 - `SIMPLIFIER_APITOKEN`: personal access token (PAT); sent as `ApiToken` header, no login performed
+- `SIMPLIFIER_USERNAME` + `SIMPLIFIER_PASSWORD`: sent as HTTP Basic Auth, no login performed
 
 ### Configuration
 - Base URL of Simplifiers REST API configured via `SIMPLIFIER_BASE_URL` environment variable
@@ -48,6 +49,22 @@ Exactly one of the following environment variables must be set:
 - **businessobject-update**: Create or update Business Objects
 - **businessobject-function-update**: Create or update Business Object functions
 - **businessobject-function-test**: Execute and test Business Object functions
+
+### ✅ UTCP layer (`src/utcp/`)
+- Loads the instance's UTCP manifest (bundled `manifest/utcp.json`) and exposes all endpoints
+- Every endpoint belongs to one of 15 curated categories (`src/utcp/categories.ts`)
+- `SIMPLIFIER_UTCP_MODE=meta` (default): `utcp-categories`, `utcp-search`, `utcp-describe`, `utcp-call`;
+  `categories`: plus one `utcp-<category>` tool per category; `all`: plus one `utcp-<category>-<name>` tool per endpoint
+- Requests go through `SimplifierClient.rawRequest()` (shared auth, request log, redaction)
+- Write calls need `confirm: true`; manifest entries covered by native tools are listed in `src/utcp/duplicates.ts`
+- `SIMPLIFIER_UTCP_FILE_ACCESS`: `local` (stdio: server paths, downloads on disk) or `inline` (HTTP default: base64 uploads,
+  downloads as embedded resources, no server file access)
+
+### ✅ Transports
+- stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`, Express)
+- HTTP client auth `MCP_AUTH`: none, bearer (static token) or oauth (`src/auth/`: OAuth 2.1 + dynamic client
+  registration; users choose an allowed instance (`MCP_OAUTH_ALLOWED_INSTANCES`, `src/auth/instances.ts`) and sign in with
+  their own Simplifier PAT, username/password or token; grants are bound to the instance; state in memory)
 
 ## Next Development Steps
 

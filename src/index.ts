@@ -13,17 +13,24 @@
  */
 
 import { SimplifierMCPServer } from './server.js';
-import { DisplayConfig, getConfig } from './config.js';
+import { config as fullConfig, DisplayConfig, getConfig } from './config.js';
 import { SimplifierClient } from './client/simplifier-client.js';
 import { startErrorServer } from './error-server.js';
+import { initUtcp } from './utcp/tools.js';
+import { startHttpTransport } from './http-transport.js';
 
 async function checkConnection(config: DisplayConfig) {
     // Check connection to Simplifier before starting the MCP server
-    const client = new SimplifierClient();
     console.error('Checking connection to Simplifier...');
 
     try {
-      const pingResult = await client.ping();
+      // Without server credentials (MCP_AUTH=oauth) only the unauthenticated version endpoint can be checked
+      const pingResult = fullConfig.hasServerCredentials
+        ? await new SimplifierClient().ping()
+        : await fetch(`${config.baseUrl}/client/2.0/version`).then(async r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}: ${r.statusText}`);
+            return typeof ((await r.json()) as { version?: unknown }).version === 'string';
+          });
 
       if (pingResult === false) {
         // Server responded but didn't return expected "pong" message
@@ -81,15 +88,27 @@ async function main() {
     const config = getConfig();
 
     if(!config.skipConnectionTest) {
-      if(!checkConnection(config)) {
+      if(!(await checkConnection(config))) {
         // do not exit while error server is running
         return;
       }
     }
 
+    // Load the UTCP manifest (generic access to all Simplifier endpoints) before registering tools
+    try {
+      const utcp = await initUtcp(fullConfig);
+      if (utcp) console.error(`UTCP layer: ${utcp.tools.size} manifest tools (mode ${fullConfig.utcp.mode})`);
+    } catch (error) {
+      console.error('UTCP layer disabled, manifest could not be loaded:', (error as Error).message);
+    }
+
     // Connection successful, start the MCP server
-    const server = new SimplifierMCPServer();
-    await server.run();
+    if (fullConfig.transport === 'http') {
+      await startHttpTransport(fullConfig);
+    } else {
+      const server = new SimplifierMCPServer();
+      await server.run();
+    }
   } catch (error) {
     console.error('Failed to start Simplifier MCP Server:', error);
     process.exit(1);
